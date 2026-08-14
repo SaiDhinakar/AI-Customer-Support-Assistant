@@ -1,0 +1,9 @@
+""customer_name"": ""Anita Sharma"",
+        ""status"": ""delivered"",
+        ""eCustomers can return products within 7 days of delivery.
+
+Conditions:
+• Product must be unused
+• Original packaging required
+
+Refund will be processed within 5–7 business days.
