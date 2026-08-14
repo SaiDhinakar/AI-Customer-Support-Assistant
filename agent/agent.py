@@ -10,6 +10,7 @@ from openai import OpenAI
 
 from rag.pipeline import RAGPipeline
 from tools.support_tools import check_order_status, create_ticket
+from utils.logger import logger
 
 
 class SupportAgent:
@@ -57,14 +58,16 @@ class CustomerSupportAgent:
         self.history: list[dict[str, str]] = []
 
     def _extract_order_id(self, message: str) -> str | None:
-        match = re.search(r"\b(ORD[A-Z0-9]+)\b", message.upper())
+        match = re.search(r"(?<![A-Z])((?:ORD\d+[A-Z0-9]*))\b", message.upper())
         return match.group(1) if match else None
 
     def _build_context_response(self, message: str) -> str:
+        logger.info("Agent processing message: %s", message)
         order_id = self._extract_order_id(message)
         lower = message.lower()
 
         if any(term in lower for term in ["return", "refund", "policy", "shipping", "delivery", "cancel"]):
+            logger.info("Agent decision: use RAG for policy-style query.")
             policy_response = self.rag.answer(message)
             if order_id:
                 try:
@@ -79,6 +82,7 @@ class CustomerSupportAgent:
             return policy_response
 
         if order_id:
+            logger.info("Agent decision: use order tool for order_id=%s", order_id)
             try:
                 order = check_order_status(order_id)
                 return (
@@ -88,13 +92,19 @@ class CustomerSupportAgent:
                     f"Expected Delivery: {order['expected_delivery']}"
                 )
             except ValueError:
-                pass
+                return f"I couldn't find order {order_id}. Please check the order ID and try again."
 
         if any(term in lower for term in ["issue", "problem", "not arrived", "delayed", "complaint", "support"]):
+            logger.info("Agent decision: use ticket tool for complaint/support request.")
             result = create_ticket(message)
             return result["message"]
 
-        return self.llm.chat(message, system_prompt="Answer using the company's documents and tools. Keep it concise and factual.")
+        try:
+            logger.info("Agent decision: use LLM fallback for generic query.")
+            return self.llm.chat(message, system_prompt="Answer using the company's documents and tools. Keep it concise and factual.")
+        except Exception as exc:
+            logger.exception("LLM fallback failed for query: %s", message)
+            return self.rag.answer(message)
 
     def process_message(self, message: str) -> str:
         response = self._build_context_response(message)

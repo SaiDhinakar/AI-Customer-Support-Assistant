@@ -6,6 +6,8 @@ from typing import Any
 import chromadb
 from sentence_transformers import SentenceTransformer
 
+from utils.logger import logger
+
 try:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 except ModuleNotFoundError:  # pragma: no cover
@@ -40,8 +42,10 @@ class RAGPipeline:
 
     def _sync_index(self) -> None:
         """Load and index all text files from the docs directory into Chroma."""
+        logger.info("Indexing documents from %s", self.docs_dir)
         documents = self._load_documents()
         if not documents:
+            logger.warning("No documents found in %s", self.docs_dir)
             return
 
         chunks: list[dict[str, str]] = []
@@ -104,26 +108,29 @@ class RAGPipeline:
             include=["documents", "metadatas", "distances"],
         )
 
+        logger.info("Retrieving context for query: %s", query)
         items: list[dict[str, Any]] = []
         for doc, meta, distance in zip(
             results.get("documents", [[]])[0],
             results.get("metadatas", [[]])[0],
             results.get("distances", [[]])[0],
         ):
-            items.append(
-                {
-                    "text": doc,
-                    "source": meta.get("source") if isinstance(meta, dict) else None,
-                    "distance": float(distance),
-                    "score": max(0.0, 1.0 - float(distance)),
-                }
-            )
+            item = {
+                "text": doc,
+                "source": meta.get("source") if isinstance(meta, dict) else None,
+                "distance": float(distance),
+                "score": max(0.0, 1.0 - float(distance)),
+            }
+            items.append(item)
+        logger.info("Retrieved %s context chunks for query: %s", len(items), query)
         return items
 
     def answer(self, query: str, k: int = 3) -> str:
         """Answer a user question by grounding it in the retrieved document context."""
+        logger.info("Generating grounded answer for query: %s", query)
         matches = self.retrieve(query, k=k)
         if not matches:
+            logger.warning("No matching context found for query: %s", query)
             return "I couldn’t find relevant information in the company knowledge base."
 
         context = "\n\n".join(f"[{match['source']}] {match['text']}" for match in matches)
