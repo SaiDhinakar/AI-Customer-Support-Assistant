@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+from rag.pipeline import RAGPipeline
+from tools.support_tools import check_order_status, create_ticket
+
+
+class SupportAgent:
+    """OpenAI-compatible chat client backed by Ollama at https://ollama.com/v1."""
+
+    def __init__(
+        self,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str = "https://ollama.com/v1",
+        env_path: str | Path | None = None,
+    ) -> None:
+        env_file = Path(env_path) if env_path else Path(__file__).resolve().parents[1] / ".env"
+        load_dotenv(env_file)
+
+        self.model = model or os.getenv("OLLAMA_MODEL", "llama3.2")
+        self.api_key = api_key or os.getenv("OLLAMA_API_KEY", "ollama")
+        self.base_url = base_url.rstrip("/")
+        self.client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+
+    def chat(self, message: str, *, system_prompt: str | None = None) -> str:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": message})
+
+        completion = self.client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            temperature=0.2,
+        )
+        return completion.choices[0].message.content or ""
+
+
+class CustomerSupportAgent:
+    """Tool-aware support agent that combines RAG, order lookup, and ticket creation."""
+
+    def __init__(
+        self,
+        rag_pipeline: RAGPipeline | None = None,
+        llm: SupportAgent | None = None,
+    ) -> None:
+        self.rag = rag_pipeline or RAGPipeline()
+        self.llm = llm or SupportAgent()
+        self.history: list[dict[str, str]] = []
+
+    def _extract_order_id(self, message: str) -> str | None:
+        match = re.search(r"\b(ORD[A-Z0-9]+)\b", message.upper())
+        return match.group(1) if match else None
+
+    def _build_context_response(self, message: str) -> str:
+        order_id = self._extract_order_id(message)
+        lower = message.lower()
+
+        if any(term in lower for term in ["return", "refund", "policy", "shipping", "delivery", "cancel"]):
+            policy_response = self.rag.answer(message)
+            if order_id:
+                try:
+                    order = check_order_status(order_id)
+                    return (
+                        f"{policy_response}\n\n"
+                        f"Order details for {order_id}: Customer: {order['customer_name']}; "
+                        f"Status: {order['status']}; Expected Delivery: {order['expected_delivery']}"
+                    )
+                except ValueError:
+                    return policy_response
+            return policy_response
+
+        if order_id:
+            try:
+                order = check_order_status(order_id)
+                return (
+                    f"Order ID: {order['order_id']}\n"
+                    f"Customer: {order['customer_name']}\n"
+                    f"Status: {order['status']}\n"
+                    f"Expected Delivery: {order['expected_delivery']}"
+                )
+            except ValueError:
+                pass
+
+        if any(term in lower for term in ["issue", "problem", "not arrived", "delayed", "complaint", "support"]):
+            result = create_ticket(message)
+            return result["message"]
+
+        return self.llm.chat(message, system_prompt="Answer using the company's documents and tools. Keep it concise and factual.")
+
+    def process_message(self, message: str) -> str:
+        response = self._build_context_response(message)
+        self.history.append({"role": "user", "content": message})
+        self.history.append({"role": "assistant", "content": response})
+        return response
+
+
+__all__ = ["SupportAgent", "CustomerSupportAgent"]
