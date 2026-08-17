@@ -1,5 +1,17 @@
 Q: How can I track my order?
-A: You can track your order using your order ID.
+A: You can track your order using your order ID from your confirmation email or account dashboard.
 
 Q: Can I cancel my order?
-A: Orders can be cancelled before they are shipped.
+A: Orders can be cancelled before they are shipped. Once the order is in transit, it cannot be cancelled.
+
+Q: How long does shipping take?
+A: Most orders are delivered within 2–7 business days depending on the city and shipping method.
+
+Q: What is the return window?
+A: Items can be returned within 7 days of delivery if they are unused and in original packaging.
+
+Q: How do I contact support?
+A: You can contact support through the chat assistant, email us at support@shopexample.com, or call our support line at +1 (800) 555-0147.
+
+Q: What if my package is delayed?
+A: Please check your tracking link first. If there is no movement for 3 or more business days, contact support for an update.

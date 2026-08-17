@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,34 @@ class RAGPipeline:
         self.collection = self.client.get_or_create_collection(name=self.collection_name)
         self._sync_index()
 
+    def _extract_question_answer_pairs(self, source: str, text: str) -> list[dict[str, str]]:
+        """Convert knowledge text into structured question/answer entries."""
+        cleaned = text.strip()
+        if not cleaned:
+            return []
+
+        pattern = re.compile(r"Q:\s*(.+?)\s*A:\s*(.+?)(?=\nQ:|\Z)", re.IGNORECASE | re.DOTALL)
+        matches = pattern.findall(cleaned)
+        if matches:
+            pairs: list[dict[str, str]] = []
+            for question, answer in matches:
+                q = re.sub(r"\s+", " ", question).strip(" :-")
+                a = re.sub(r"\s+", " ", answer).strip()
+                if q and a:
+                    pairs.append({"question": q, "answer": a, "source": source})
+            if pairs:
+                return pairs
+
+        lower = cleaned.lower()
+        if "return" in lower:
+            return [{"question": "What is the return policy?", "answer": cleaned, "source": source}]
+        if "shipping" in lower or "delivery" in lower or "track" in lower:
+            return [{"question": "How long does shipping take?", "answer": cleaned, "source": source}]
+
+        first_sentence = re.split(r"(?<=[.!?])\s+", cleaned, maxsplit=1)[0] if re.search(r"[.!?]", cleaned) else cleaned
+        question = first_sentence.strip().rstrip("?:.") or "What information is in this document?"
+        return [{"question": question, "answer": cleaned, "source": source}]
+
     def _sync_index(self) -> None:
         """Load and index all text files from the docs directory into Chroma."""
         logger.info("Indexing documents from %s", self.docs_dir)
@@ -48,22 +77,21 @@ class RAGPipeline:
             logger.warning("No documents found in %s", self.docs_dir)
             return
 
-        chunks: list[dict[str, str]] = []
+        records: list[dict[str, str]] = []
         for document in documents:
-            splits = self.text_splitter.split_text(document["text"])
-            for split in splits:
-                chunks.append({"text": split.strip(), "source": document["source"]})
+            for pair in self._extract_question_answer_pairs(document["source"], document["text"]):
+                records.append(pair)
 
-        if not chunks:
+        if not records:
             return
 
         existing_ids = self.collection.get(include=[])["ids"]
         if existing_ids:
             self.collection.delete(ids=existing_ids)
 
-        ids = [f"doc_{index}" for index in range(len(chunks))]
+        ids = [f"faq_{index}" for index in range(len(records))]
         embeddings = self.embedding_model.encode(
-            [chunk["text"] for chunk in chunks],
+            [record["question"] for record in records],
             convert_to_numpy=True,
             normalize_embeddings=True,
         ).tolist()
@@ -71,8 +99,15 @@ class RAGPipeline:
         self.collection.add(
             ids=ids,
             embeddings=embeddings,
-            documents=[chunk["text"] for chunk in chunks],
-            metadatas=[{"source": chunk["source"]} for chunk in chunks],
+            documents=[record["question"] for record in records],
+            metadatas=[
+                {
+                    "source": record["source"],
+                    "question": record["question"],
+                    "answer": record["answer"],
+                }
+                for record in records
+            ],
         )
 
     def _load_documents(self) -> list[dict[str, str]]:
@@ -93,7 +128,7 @@ class RAGPipeline:
         return documents
 
     def retrieve(self, query: str, k: int = 3) -> list[dict[str, Any]]:
-        """Return the most relevant document chunks for a query."""
+        """Return the most relevant question/answer records for a query."""
         if not query or not query.strip():
             return []
 
@@ -117,6 +152,8 @@ class RAGPipeline:
         ):
             item = {
                 "text": doc,
+                "question": meta.get("question") if isinstance(meta, dict) else doc,
+                "answer": meta.get("answer") if isinstance(meta, dict) else doc,
                 "source": meta.get("source") if isinstance(meta, dict) else None,
                 "distance": float(distance),
                 "score": max(0.0, 1.0 - float(distance)),
@@ -126,32 +163,18 @@ class RAGPipeline:
         return items
 
     def answer(self, query: str, k: int = 3) -> str:
-        """Answer a user question by grounding it in the retrieved document context."""
+        """Answer a user question by looking up the matching question and returning its answer."""
         logger.info("Generating grounded answer for query: %s", query)
         matches = self.retrieve(query, k=k)
         if not matches:
             logger.warning("No matching context found for query: %s", query)
             return "I couldn’t find relevant information in the company knowledge base."
 
-        context = "\n\n".join(f"[{match['source']}] {match['text']}" for match in matches)
-        lower_query = query.lower()
-
-        if "return" in lower_query or "refund" in lower_query:
-            for match in matches:
-                text = match["text"].lower()
-                if "return" in text or "refund" in text:
-                    return match["text"]
-
-        if "shipping" in lower_query or "delivery" in lower_query or "track" in lower_query or "order" in lower_query:
-            for match in matches:
-                text = match["text"].lower()
-                if "delivery" in text or "shipping" in text or "track" in text or "order" in text:
-                    return match["text"]
-
-        return (
-            "Based on the company documents, here is the relevant information:\n\n"
-            + context
-        )
+        best_match = matches[0]
+        question = best_match.get("question") or query
+        answer = best_match.get("answer") or best_match.get("text") or "I couldn’t find a matching answer."
+        source = best_match.get("source") or "knowledge-base"
+        return f"Q: {question}\nA: {answer}\nSource: {source}"
 
 
 def create_rag_pipeline(*, docs_dir: str | Path | None = None, persist_dir: str | Path | None = None) -> RAGPipeline:

@@ -1,0 +1,14 @@
+[
+  {
+    "issue": "Order ORD1003 has not shipped yet and I need an update.",
+    "status": "open"
+  },
+  {
+    "issue": "I received a damaged item in my package.",
+    "status": "pending"
+  },
+  {
+    "issue": "The wrong color was sent for my order ORD1004.",
+    "status": "open"
+  }
+]

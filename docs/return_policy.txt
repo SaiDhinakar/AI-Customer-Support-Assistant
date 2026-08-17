@@ -1,9 +1,11 @@
-""customer_name"": ""Anita Sharma"",
-        ""status"": ""delivered"",
-        ""eCustomers can return products within 7 days of delivery.
+Customers can return products within 7 days of delivery.
 
 Conditions:
-• Product must be unused
-• Original packaging required
+• Product must be unused and in original condition
+• Original packaging and tags must be intact
+• Proof of purchase is required
+• Personalized or final-sale items are not eligible for return
 
-Refund will be processed within 5–7 business days.
+Refunds are processed within 5–7 business days after the returned item is received and inspected.
+
+Customers may also request an exchange for a different size or color if the item is in stock.

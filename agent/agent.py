@@ -26,7 +26,7 @@ class SupportAgent:
         env_file = Path(env_path) if env_path else Path(__file__).resolve().parents[1] / ".env"
         load_dotenv(env_file)
 
-        self.model = model or os.getenv("OLLAMA_MODEL", "llama3.2")
+        self.model = model or os.getenv("OLLAMA_MODEL", "gpt-oss:20b")
         self.api_key = api_key or os.getenv("OLLAMA_API_KEY", "ollama")
         self.base_url = base_url.rstrip("/")
         self.client = OpenAI(api_key=self.api_key, base_url=self.base_url)
@@ -67,19 +67,33 @@ class CustomerSupportAgent:
         lower = message.lower()
 
         if any(term in lower for term in ["return", "refund", "policy", "shipping", "delivery", "cancel"]):
-            logger.info("Agent decision: use RAG for policy-style query.")
-            policy_response = self.rag.answer(message)
-            if order_id:
-                try:
-                    order = check_order_status(order_id)
-                    return (
-                        f"{policy_response}\n\n"
-                        f"Order details for {order_id}: Customer: {order['customer_name']}; "
-                        f"Status: {order['status']}; Expected Delivery: {order['expected_delivery']}"
-                    )
-                except ValueError:
-                    return policy_response
-            return policy_response
+            logger.info("Agent decision: retrieve doc context and pass it to the LLM.")
+            context_docs = self.rag.retrieve(message, k=3)
+            context_text = "\n\n".join(
+                f"[{doc.get('source') or 'knowledge-base'}] Question: {doc.get('question') or doc.get('text') or 'Unknown'}\nAnswer: {doc.get('answer') or doc.get('text') or 'No answer available'}"
+                for doc in context_docs
+            )
+            system_prompt = (
+                "You are a customer support assistant. Use only the retrieved company documents below to answer the user's question. "
+                "Do not invent facts. If the answer is not in the documents, say so.\n\n"
+                f"Retrieved context:\n{context_text}"
+            )
+            try:
+                llm_response = self.llm.chat(message, system_prompt=system_prompt)
+                if order_id:
+                    try:
+                        order = check_order_status(order_id)
+                        return (
+                            f"{llm_response}\n\n"
+                            f"Order details for {order_id}: Customer: {order['customer_name']}; "
+                            f"Status: {order['status']}; Expected Delivery: {order['expected_delivery']}"
+                        )
+                    except ValueError:
+                        return llm_response
+                return llm_response
+            except Exception as exc:
+                logger.exception("LLM context-based answer failed for query: %s", message)
+                return self.rag.answer(message)
 
         if order_id:
             logger.info("Agent decision: use order tool for order_id=%s", order_id)
